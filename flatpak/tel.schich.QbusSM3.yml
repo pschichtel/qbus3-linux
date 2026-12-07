@@ -51,7 +51,7 @@ modules:
       - sed -e "s/@QBUS_VERSION@/3.34.02/" -e "s/@APP_ID@/${FLATPAK_ID}/" qbus-sm3.sh > qbus-sm3
       - install -Dm755 qbus-sm3 -t /app/bin
       - install -Dm755 apply_extra -t /app/bin
-      - install -Dm644 msgbox.vbs zipshim-selftest.vbs -t /app/share/qbus-sm3
+      - install -Dm644 zipshim-selftest.vbs -t /app/share/qbus-sm3
       - install -Dm644 qbus-sm3.desktop /app/share/applications/${FLATPAK_ID}.desktop
       - install -Dm644 qbus-sm3.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
     sources:
@@ -59,8 +59,6 @@ modules:
         path: qbus-sm3.sh
       - type: file
         path: apply_extra
-      - type: file
-        path: msgbox.vbs
       - type: file
         path: ../zipshim-selftest.vbs
       - type: file

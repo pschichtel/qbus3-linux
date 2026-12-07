@@ -25,7 +25,8 @@ access to that folder only, and the grant is remembered. Inside Wine the folder 
 3. installs Qbus silently, stopping the useless USB driver installers it bundles
 4. registers `qbuszipshim.dll` and runs the zip self-test
 
-Qbus then starts. Later starts go straight to Qbus.
+A progress window shows each step; messages and errors use native dialogs. Qbus then starts.
+Later starts go straight to Qbus.
 
 ## Install
 You need Flathub configured:

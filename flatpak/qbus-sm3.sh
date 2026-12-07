@@ -31,16 +31,45 @@ ensure_prefix() {
     WINEDLLOVERRIDES="$NO_MONO_GECKO" wineboot -i >>"$LOG" 2>&1
 }
 
-msg() { # msg <icon: 64 info, 48 warning, 16 error> <text>
-    ensure_prefix
-    wine wscript //nologo 'Z:\app\share\qbus-sm3\msgbox.vbs' "$1" "$2" >/dev/null 2>&1
+TITLE="Qbus System Manager III"
+
+msg() { # msg info|warning|error <text>
+    local rc
+    echo "[$1] $2" >>"$LOG" 2>/dev/null
+    zenity "--$1" --title="$TITLE" --no-markup --width=440 --text="$2" >/dev/null 2>&1
+    rc=$?
+    # 0 = OK, 1 = closed; anything else means the dialog itself failed (e.g. its
+    # icon could not be loaded): fall back to the plain, icon-less text window
+    if [ $rc -gt 1 ]; then
+        printf '%s\n' "$2" | zenity --text-info --title="$TITLE" --width=480 --height=240 >/dev/null 2>&1
+    fi
+}
+
+# Native progress window (zenity) fed through a file descriptor. Writes are best
+# effort: if the user closes the window, setup simply continues without it.
+PROGRESS_FD=""
+trap '' PIPE
+progress_start() {
+    exec {PROGRESS_FD}> >(zenity --progress --title="$TITLE" --text="Preparing setup..." \
+        --percentage=0 --auto-close --no-cancel --width=460 >/dev/null 2>&1)
+}
+progress() { # progress <percent> <text>
+    [ -n "$PROGRESS_FD" ] || return 0
+    printf '%s\n# %s\n' "$1" "$2" 1>&"$PROGRESS_FD" 2>/dev/null || true
+}
+progress_end() {
+    [ -n "$PROGRESS_FD" ] || return 0
+    printf '100\n' 1>&"$PROGRESS_FD" 2>/dev/null || true
+    exec {PROGRESS_FD}>&-
+    PROGRESS_FD=""
 }
 
 log() { echo "[$(date '+%F %T')] $*" >>"$LOG"; }
 
 fail() {
     log "FAILED: $*"
-    msg 16 "Qbus setup failed: $*
+    progress_end
+    msg error "Qbus setup failed: $*
 
 Details: $LOG
 Run 'flatpak run @APP_ID@ --setup' to try again."
@@ -56,12 +85,32 @@ setup_watchdog() {
     done
 }
 
+verb_label() {
+    case $1 in
+        vb6run) echo "Visual Basic 6 runtime" ;;
+        msxml3) echo "MSXML 3" ;;
+        mfc42) echo "MFC 4.2 runtime" ;;
+        arial|times|courier|tahoma) echo "font: ${1^}" ;;
+        *) echo "$1" ;;
+    esac
+}
+
 install_deps() {
+    local verbs i=0 n pct
+    progress 2 "Creating the Wine environment..."
     log "creating prefix $WINEPREFIX"
     ensure_prefix || fail "could not create the Wine prefix"
-    log "winetricks $WINETRICKS_VERBS"
-    winetricks -q --unattended $WINETRICKS_VERBS >>"$LOG" 2>&1 \
-        || fail "winetricks could not install: $WINETRICKS_VERBS (needs internet on first start)"
+    read -r -a verbs <<<"$WINETRICKS_VERBS"
+    n=${#verbs[@]}
+    for v in "${verbs[@]}"; do
+        i=$((i + 1))
+        pct=$((5 + 55 * (i - 1) / n))
+        progress "$pct" "Downloading and installing $(verb_label "$v") ($i of $n)..."
+        log "winetricks $v"
+        winetricks -q --unattended "$v" >>"$LOG" 2>&1 \
+            || fail "winetricks could not install $v (needs internet on first start)"
+    done
+    progress 62 "Installing the Jet 4.0 database engine..."
     log "installing Jet 4.0 SP8"
     [ -f "$JET_EXE" ] || fail "Jet 4.0 installer missing in /app/extra (reinstall the Flatpak)"
     wine "$JET_EXE" /q >>"$LOG" 2>&1
@@ -74,6 +123,7 @@ install_deps() {
 
 install_qbus() {
     [ -f "$SETUP_EXE" ] || fail "Qbus installer missing in /app/extra (reinstall the Flatpak)"
+    progress 70 "Installing Qbus System Manager III $QBUS_VERSION..."
     log "installing Qbus $QBUS_VERSION"
     wine "$SETUP_EXE" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
         /LOG='C:\qbus-setup.log' >>"$LOG" 2>&1 &
@@ -86,6 +136,7 @@ install_qbus() {
     wineserver -w
     [ $rc -eq 0 ] || fail "Qbus installer exited with code $rc"
 
+    progress 92 "Installing the zip fix for SD card uploads..."
     log "registering qbuszipshim.dll"
     install -m644 "$SHARE/qbuszipshim.dll" "$WINEPREFIX/drive_c/windows/syswow64/qbuszipshim.dll" \
         || fail "could not copy qbuszipshim.dll"
@@ -95,7 +146,8 @@ install_qbus() {
         log "zip shim self-test: PASS"
     else
         log "zip shim self-test: FAIL"
-        msg 48 "Qbus is installed, but the zip fix self-test failed.
+        progress_end
+        msg warning "Qbus is installed, but the zip fix self-test failed.
 Uploading/restoring zipped QDBs to the SD card may not work.
 Details: $LOG"
     fi
@@ -112,7 +164,7 @@ choose_folder() {
         0)
             if [ ! -d "$path" ] || [ ! -w "$path" ]; then
                 log "portal returned an unusable folder: $path"
-                msg 16 "The chosen folder cannot be written to:
+                msg error "The chosen folder cannot be written to:
 $path
 
 Start Qbus again to choose another folder."
@@ -123,12 +175,12 @@ Start Qbus again to choose another folder."
             log "project folder: $path"
             ;;
         1)
-            msg 48 "Qbus needs a project folder for your QDB files.
+            msg warning "Qbus needs a project folder for your QDB files.
 Start Qbus again to choose one."
             exit 1
             ;;
         2)
-            msg 16 "No desktop portal for choosing folders was found.
+            msg error "No desktop portal for choosing folders was found.
 
 This app has no other access to your files, so it needs
 xdg-desktop-portal with a file chooser (GNOME, KDE, ...).
@@ -136,7 +188,7 @@ Details: $LOG"
             exit 1
             ;;
         *)
-            msg 16 "Choosing the project folder failed.
+            msg error "Choosing the project folder failed.
 Details: $LOG"
             exit 1
             ;;
@@ -176,12 +228,11 @@ ensure_prefix
 ensure_folder
 
 if [ ! -f "$DEPS_MARK" ] || [ "$(cat "$QBUS_MARK" 2>/dev/null)" != "$QBUS_VERSION" ]; then
-    msg 64 "Qbus System Manager III $QBUS_VERSION will now be set up.
-
-This needs an internet connection and takes a few minutes.
-Qbus starts automatically when setup is done."
+    progress_start
     [ -f "$DEPS_MARK" ] || install_deps
     install_qbus
+    progress 100 "Starting Qbus..."
+    progress_end
     log "setup complete"
 fi
 
