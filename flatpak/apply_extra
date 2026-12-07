@@ -1,6 +1,12 @@
 #!/bin/sh
-# Runs at install time inside /app/extra: unpack the downloaded Qbus installer.
+# Runs at install time inside /app/extra: unpack the downloaded Qbus installer and
+# record its version (from the file name, e.g. QbusSM3SetupV3.34.02.exe) for the
+# launcher, so a new installer only needs new extra-data in the manifest.
 set -e
 7z e -y QbusSM3Setup.zip 'QbusSM3SetupV*.exe' >/dev/null
-mv QbusSM3SetupV*.exe QbusSM3Setup.exe
+for f in QbusSM3SetupV*.exe; do
+    v=${f#QbusSM3SetupV}
+    printf '%s\n' "${v%.exe}" > qbus-version
+    mv "$f" QbusSM3Setup.exe
+done
 rm -f QbusSM3Setup.zip

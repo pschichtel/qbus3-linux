@@ -78,7 +78,7 @@ modules:
   - name: qbus-sm3
     buildsystem: simple
     build-commands:
-      - sed -e "s/@QBUS_VERSION@/3.34.02/" -e "s/@APP_ID@/${FLATPAK_ID}/" qbus-sm3.sh > qbus-sm3
+      - sed -e "s/@APP_ID@/${FLATPAK_ID}/" qbus-sm3.sh > qbus-sm3
       - install -Dm755 qbus-sm3 -t /app/bin
       - install -Dm755 apply_extra -t /app/bin
       - install -Dm644 zipshim-selftest.vbs -t /app/share/qbus-sm3
@@ -96,11 +96,17 @@ modules:
       - type: file
         path: qbus-sm3.svg
       # Qbus installer: fetched by Flatpak at install time, unpacked by apply_extra
+      # (which also takes the version from the file name). Kept up to date by
+      # flatpak-external-data-checker (.github/workflows/update.yml).
       - type: extra-data
         filename: QbusSM3Setup.zip
         url: https://www.qbus.be/volumes/downloads/Software/QbusSM3SetupV3.34.02.zip
         sha256: 41ed86cb248ef880abb1102be17bff15202851b96607dae77492ba02ed8f1786
         size: 28888967
+        x-checker-data:
+          type: html
+          url: https://www.qbus.be/en/knowledge-center/system-manager-iii
+          pattern: (https://www\.qbus\.be/volumes/downloads/Software/QbusSM3SetupV([\d.]+\d)\.zip)
       # MS Jet 4.0 SP8 (same file winetricks' jet40 uses). Run directly by the
       # launcher: winetricks' jet40 refuses 64-bit prefixes and drags in mdac27/wsh57.
       - type: extra-data

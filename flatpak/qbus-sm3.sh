@@ -6,7 +6,8 @@
 # qbuszipshim.dll.
 set -u
 
-QBUS_VERSION="@QBUS_VERSION@"
+# written by apply_extra at install time, from the installer's file name
+QBUS_VERSION=$(cat /app/extra/qbus-version 2>/dev/null || echo unknown)
 SHARE=/app/share/qbus-sm3
 SETUP_EXE=/app/extra/QbusSM3Setup.exe
 JET_EXE=/app/extra/Jet40SP8_9xNT.exe
@@ -224,6 +225,21 @@ case "${1:-}" in
 esac
 
 mkdir -p "$(dirname "$LOG")"
+
+# Classic Wine needs the 32-bit runtime (org.freedesktop.Platform.Compat.i386).
+# Flatpak only auto-installs extensions from the app's own remote, so with our
+# repo or a bundle it may be missing.
+if [ ! -e /lib/ld-linux.so.2 ]; then
+    rt=$(sed -n 's/^runtime=.*\///p' /.flatpak-info 2>/dev/null)
+    msg error "The 32-bit runtime libraries that Wine needs are not installed.
+Install them with:
+
+flatpak install --user flathub org.freedesktop.Platform.Compat.i386//${rt:-25.08}
+
+then start Qbus again."
+    exit 1
+fi
+
 ensure_prefix
 ensure_folder
 

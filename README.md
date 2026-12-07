@@ -53,6 +53,13 @@ flatpak install --user qbus-sm3 tel.schich.QbusSM3
 ```
 Updates then arrive with `flatpak update`.
 
+**For options B and C, also install the 32-bit runtime** that classic Wine needs. Flatpak only
+installs extensions automatically from the app's own remote, and this one comes from Flathub:
+```sh
+flatpak install --user flathub org.freedesktop.Platform.Compat.i386//25.08
+```
+Without it, the app shows this command and exits.
+
 ## Use
 ```sh
 flatpak run tel.schich.QbusSM3                  # or "Qbus System Manager III" in your app menu
@@ -77,9 +84,15 @@ mv ~/.var/app/local.wine.QbusSM3 ~/.var/app/tel.schich.QbusSM3
 The portal folder grant is per app, so you'll be asked for the project folder once more.
 
 ### New Qbus version
-In `flatpak/tel.schich.QbusSM3.yml`, update the extra-data `url`, `sha256` and `size`, and the
-`@QBUS_VERSION@` value in the `sed` line. Then rebuild. On the next start the app re-runs only
-the Qbus install.
+`.github/workflows/update.yml` checks the
+[System Manager III page](https://www.qbus.be/en/knowledge-center/system-manager-iii) daily with
+[flatpak-external-data-checker](https://github.com/flathub-infra/flatpak-external-data-checker).
+When it links a newer `QbusSM3SetupV*.zip`, the workflow opens a PR that updates the extra-data
+`url`, `sha256` and `size` in `flatpak/tel.schich.QbusSM3.yml`. Merge it and the normal build
+publishes the update. To do it by hand, change those three fields yourself.
+
+There is no version number to bump: `apply_extra` reads it from the installer's file name at
+install time. When it changes, the next start re-runs only the Qbus install.
 
 ## Publishing (GitHub Actions → Pages)
 `.github/workflows/flatpak.yml` builds the Flatpak on every push to `main`, weekly (to pick up
@@ -104,7 +117,10 @@ One-time setup:
    gpg --armor --export-secret-keys "Qbus SM3 Flatpak repo" | gh secret set FLATPAK_GPG_PRIVATE_KEY
    ```
    Keep a backup of the key. If it changes, users have to re-add the remote.
-2. **Pages:** after the first successful run, open *Settings → Pages* and choose *Deploy from a
+2. **Update PRs:** in *Settings → Actions → General → Workflow permissions*, enable *Allow
+   GitHub Actions to create and approve pull requests*. The PRs are opened with the built-in
+   token, so GitHub doesn't run workflows on them; merging to `main` runs the build as usual.
+3. **Pages:** after the first successful run, open *Settings → Pages* and choose *Deploy from a
    branch*, `gh-pages`, folder `/ (root)`.
 
 The site then lives at `https://pschichtel.github.io/qbus3-linux/`.

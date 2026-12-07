@@ -58,6 +58,12 @@ else
     add_cmd="flatpak remote-add --user --if-not-exists --no-gpg-verify qbus-sm3 $url/repo/"
 fi
 
+# 32-bit runtime libraries for classic Wine: Flatpak only auto-installs extensions from the
+# app's own remote, so this one (from Flathub) has to be installed explicitly
+manifest="$(dirname "$0")/../../flatpak/$APP_ID.yml"
+rt_version=$(sed -n "s/^runtime-version: *'\{0,1\}\([^']*\)'\{0,1\} *$/\1/p" "$manifest")
+compat_cmd="flatpak install --user flathub org.freedesktop.Platform.Compat.i386//$rt_version"
+
 cat >"$site/index.html" <<EOT
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>$title</title>
@@ -69,7 +75,10 @@ downloaded from qbus.be when the app is installed; it is not hosted here.</p>
 <h2>Install</h2>
 <pre>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 $add_cmd
-flatpak install --user qbus-sm3 $APP_ID</pre>
+flatpak install --user qbus-sm3 $APP_ID
+$compat_cmd</pre>
+<p>The last line installs the 32-bit runtime libraries Wine needs; Flatpak doesn't install
+them automatically for apps from this repository.</p>
 <p>Or open <a href="$APP_ID.flatpakref">$APP_ID.flatpakref</a> with your software center.</p>
 <p>Source, documentation and issues: <a href="$homepage">$homepage</a></p>
 <p>Built $(date -u '+%Y-%m-%d %H:%M UTC')$([ -n "${GITHUB_SHA:-}" ] && echo " from commit ${GITHUB_SHA:0:7}").
