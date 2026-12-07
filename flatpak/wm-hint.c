@@ -1,6 +1,6 @@
 /*
- * qbus-wm-hint - tag a Wine app's X11 windows with its desktop file ID so that
- * task bars show the right name and icon.
+ * qbus-wm-hint - give a Wine (VB6) app a proper task bar entry: tag its X11 windows
+ * with its desktop file ID and untangle VB6 window ownership.
  *
  * Inside Flatpak, desktops cannot map Wine windows to the app by PID (_NET_WM_PID
  * is a sandbox-local PID), and VB6 apps keep their real icon on a hidden owner
@@ -9,8 +9,16 @@
  *   _KDE_NET_WM_DESKTOP_FILE  (KDE Plasma / KWin, X11 and XWayland)
  *   _GTK_APPLICATION_ID       (GNOME Shell and others)
  *
+ * VB6 apps also need their taskbar entry back: every form is owned by a hidden
+ * "ThunderRT6Main" window, so Wine marks the visible form WM_TRANSIENT_FOR that
+ * window, and the owner itself _NET_WM_STATE_SKIP_TASKBAR. Task managers hide
+ * transient windows (Plasma: libtaskmanager treats any window with a parent as
+ * skip-taskbar), so the app gets no entry at all. For normal (not dialog) windows
+ * whose owner is such a skip-taskbar window, this helper deletes WM_TRANSIENT_FOR,
+ * making the form a regular top-level window. Dialogs stay transient.
+ *
  * Usage: qbus-wm-hint <wm-class> <desktop-id>
- * Watches for new top-level windows whose WM_CLASS class equals <wm-class>
+ * Watches top-level windows whose WM_CLASS class equals <wm-class>
  * (case-insensitive) until killed or until its parent exits.
  */
 #include <X11/Xlib.h>
@@ -23,7 +31,7 @@
 #include <sys/prctl.h>
 
 static const char *want_class, *desktop_id;
-static Atom a_kde, a_gtk, a_utf8, a_client_list;
+static Atom a_kde, a_gtk, a_utf8, a_client_list, a_state, a_skip_taskbar, a_type, a_type_normal;
 
 static int ignore_errors(Display *d, XErrorEvent *e)
 {
@@ -43,30 +51,64 @@ static int has_prop(Display *d, Window w, Atom prop)
     return ok;
 }
 
-/* returns 1 if the window has a WM_CLASS at all (so we can stop watching it) */
-static int tag(Display *d, Window w)
+/* does the window's _NET_WM_STATE / _NET_WM_WINDOW_TYPE list contain atom? */
+static int atom_list_has(Display *d, Window w, Atom prop, Atom want, int if_missing)
+{
+    Atom type;
+    int fmt, found = 0;
+    unsigned long n, after, i;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(d, w, prop, 0, 64, False, XA_ATOM, &type, &fmt, &n, &after, &data) != Success
+        || type != XA_ATOM)
+    {
+        if (data) XFree(data);
+        return if_missing;
+    }
+    for (i = 0; i < n; i++)
+        if (((Atom *)data)[i] == want) found = 1;
+    XFree(data);
+    return found;
+}
+
+/* 1 = window is ours, 0 = not ours, -1 = no WM_CLASS yet */
+static int is_ours(Display *d, Window w)
 {
     XClassHint ch = { NULL, NULL };
     int match;
-    if (!XGetClassHint(d, w, &ch)) return 0;
+    if (!XGetClassHint(d, w, &ch)) return -1;
     match = ch.res_class && !strcasecmp(ch.res_class, want_class);
     if (ch.res_name) XFree(ch.res_name);
     if (ch.res_class) XFree(ch.res_class);
-    if (match && !has_prop(d, w, a_kde))
+    return match;
+}
+
+static void fix(Display *d, Window w)
+{
+    Window owner = None;
+
+    if (!has_prop(d, w, a_kde))
     {
         int len = (int)strlen(desktop_id);
         XChangeProperty(d, w, a_kde, a_utf8, 8, PropModeReplace, (const unsigned char *)desktop_id, len);
         XChangeProperty(d, w, a_gtk, a_utf8, 8, PropModeReplace, (const unsigned char *)desktop_id, len);
-        XFlush(d);
     }
-    return 1;
+    /* normal window (a missing type counts as normal), transient for a hidden skip-taskbar owner */
+    if (XGetTransientForHint(d, w, &owner) && owner != None
+        && atom_list_has(d, w, a_type, a_type_normal, 1)
+        && atom_list_has(d, owner, a_state, a_skip_taskbar, 0))
+        XDeleteProperty(d, w, XA_WM_TRANSIENT_FOR);
+    XFlush(d);
 }
 
 static void watch(Display *d, Window w)
 {
-    /* WM_CLASS may be set right after creation: also react to property changes */
+    /* WM_CLASS may be set right after creation, and Wine may set WM_TRANSIENT_FOR again
+       later: keep watching our windows (and windows without WM_CLASS yet) */
+    int ours;
     XSelectInput(d, w, PropertyChangeMask);
-    if (tag(d, w)) XSelectInput(d, w, NoEventMask);
+    ours = is_ours(d, w);
+    if (ours == 1) fix(d, w);
+    else if (ours == 0) XSelectInput(d, w, NoEventMask);
 }
 
 static void scan_existing(Display *d, Window root)
@@ -114,6 +156,10 @@ int main(int argc, char **argv)
     a_gtk = XInternAtom(d, "_GTK_APPLICATION_ID", False);
     a_utf8 = XInternAtom(d, "UTF8_STRING", False);
     a_client_list = XInternAtom(d, "_NET_CLIENT_LIST", False);
+    a_state = XInternAtom(d, "_NET_WM_STATE", False);
+    a_skip_taskbar = XInternAtom(d, "_NET_WM_STATE_SKIP_TASKBAR", False);
+    a_type = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False);
+    a_type_normal = XInternAtom(d, "_NET_WM_WINDOW_TYPE_NORMAL", False);
 
     XSelectInput(d, root, SubstructureNotifyMask | PropertyChangeMask);
     scan_existing(d, root);
@@ -127,8 +173,11 @@ int main(int argc, char **argv)
         {
             if (ev.xproperty.window == root && ev.xproperty.atom == a_client_list)
                 scan_existing(d, root);
-            else if (ev.xproperty.atom == XA_WM_CLASS)
-                watch(d, ev.xproperty.window);
+            else if (ev.xproperty.atom == XA_WM_CLASS || ev.xproperty.atom == XA_WM_TRANSIENT_FOR
+                     || ev.xproperty.atom == a_type)
+            {
+                if (ev.xproperty.state == PropertyNewValue) watch(d, ev.xproperty.window);
+            }
         }
     }
     return 0;
