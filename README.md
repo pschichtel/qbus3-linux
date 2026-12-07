@@ -38,10 +38,18 @@ cd flatpak
 flatpak-builder --user --install-deps-from=flathub --install --force-clean build-dir tel.schich.QbusSM3.yml
 ```
 
-**Option B: prebuilt bundle** (`qbus-sm3.flatpak`, if you have one)
+**Option B: prebuilt bundle** (`qbus-sm3.flatpak`, e.g. from the artifacts of a
+[workflow run](https://github.com/pschichtel/qbus3-linux/actions/workflows/flatpak.yml))
 ```sh
 flatpak install --user qbus-sm3.flatpak
 ```
+
+**Option C: from the GitHub Pages repo** (see [Publishing](#publishing-github-actions--pages))
+```sh
+flatpak remote-add --user --if-not-exists qbus-sm3 https://pschichtel.github.io/qbus3-linux/qbus-sm3.flatpakrepo
+flatpak install --user qbus-sm3 tel.schich.QbusSM3
+```
+Updates then arrive with `flatpak update`.
 
 ## Use
 ```sh
@@ -70,6 +78,34 @@ The portal folder grant is per app, so you'll be asked for the project folder on
 In `flatpak/tel.schich.QbusSM3.yml`, update the extra-data `url`, `sha256` and `size`, and the
 `@QBUS_VERSION@` value in the `sed` line. Then rebuild. On the next start the app re-runs only
 the Qbus install.
+
+## Publishing (GitHub Actions → Pages)
+`.github/workflows/flatpak.yml` builds the Flatpak on every push to `main`, weekly (to pick up
+Wine/runtime updates, since the Wine base is copied into the app at build time), and on demand.
+It publishes a Flatpak repository to the `gh-pages` branch:
+
+* `repo/`: the Flatpak (OSTree) repository
+* `qbus-sm3.flatpakrepo`: add-remote file
+* `tel.schich.QbusSM3.flatpakref`: one-click install file (runtimes come from Flathub)
+* `index.html`: install instructions
+
+Each run replaces `gh-pages` with a single commit, so git history doesn't grow by ~130 MB per
+build. The Qbus and Jet installers are **not** published: they are extra-data, downloaded from
+their original sites when someone installs the app. Every run also uploads a `qbus-sm3.flatpak`
+bundle as a workflow artifact.
+
+One-time setup:
+1. **Signing key** (strongly recommended; without it the repo is published unsigned and users
+   need `--no-gpg-verify`). Create a dedicated key without passphrase and store it as a secret:
+   ```sh
+   gpg --batch --passphrase '' --quick-gen-key "Qbus SM3 Flatpak repo" rsa4096 sign never
+   gpg --armor --export-secret-keys "Qbus SM3 Flatpak repo" | gh secret set FLATPAK_GPG_PRIVATE_KEY
+   ```
+   Keep a backup of the key. If it changes, users have to re-add the remote.
+2. **Pages:** after the first successful run, open *Settings → Pages* and choose *Deploy from a
+   branch*, `gh-pages`, folder `/ (root)`.
+
+The site then lives at `https://pschichtel.github.io/qbus3-linux/`.
 
 ## Why "Zip Failed." happens
 Qbus3.exe does **not** use its bundled zip DLL (`vbzip11.dll`) for "Upload zipped QDB to SD".

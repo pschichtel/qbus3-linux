@@ -1,0 +1,88 @@
+name: Flatpak
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # weekly rebuild: the Wine base (and its security fixes) is copied into the app at build time
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: write   # push to gh-pages
+
+concurrency:
+  group: flatpak-pages
+  cancel-in-progress: false
+
+env:
+  APP_ID: tel.schich.QbusSM3
+  MANIFEST: flatpak/tel.schich.QbusSM3.yml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Import signing key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$GPG_PRIVATE_KEY" ]; then
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+            fpr=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')
+            echo "GPG_KEY_ID=$fpr" >> "$GITHUB_ENV"
+            echo "Signing with key $fpr"
+          else
+            echo "::warning::FLATPAK_GPG_PRIVATE_KEY is not set - publishing an UNSIGNED repository"
+          fi
+
+      - name: Restore flatpak-builder cache
+        uses: actions/cache@v4
+        with:
+          path: .flatpak-builder
+          key: flatpak-builder-${{ hashFiles('flatpak/**', 'src/**', 'zipshim-selftest.vbs') }}
+          restore-keys: flatpak-builder-
+
+      - name: Build
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse \
+            --force-clean --repo=repo ${GPG_KEY_ID:+--gpg-sign=$GPG_KEY_ID} \
+            build-dir "$MANIFEST"
+
+      - name: Assemble Pages site
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          name=${GITHUB_REPOSITORY#*/}
+          if [ "$name" = "$owner.github.io" ]; then url="https://$owner.github.io"
+          else url="https://$owner.github.io/$name"; fi
+          .github/scripts/make-pages.sh repo site "$url"
+
+      - name: Create bundle
+        run: |
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            ${GPG_KEY_ID:+--gpg-sign=$GPG_KEY_ID} repo qbus-sm3.flatpak "$APP_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qbus-sm3-flatpak
+          path: qbus-sm3.flatpak
+          retention-days: 30
+
+      - name: Publish to gh-pages
+        if: github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: site
+          publish_branch: gh-pages
+          force_orphan: true   # one commit only: don't accumulate ~130 MB per build in git history
+          enable_jekyll: false
+          commit_message: Flatpak repo ${{ github.sha }}
