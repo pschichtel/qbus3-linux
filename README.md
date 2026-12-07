@@ -1,7 +1,8 @@
 # Qbus System Manager III as a Wine Flatpak
 
 `flatpak/` packages Qbus System Manager III as a sandboxed app on top of Flathub's Wine
-(`org.winehq.Wine//stable-26.08`, Wine 11.0 WoW64). It includes a fix for Wine's missing
+(`org.winehq.Wine//stable-25.08`, Wine 11.0 in classic 32/64-bit mode, see
+[Why classic Wine](#why-classic-wine-not-wow64)). It includes a fix for Wine's missing
 zip-folder support, which otherwise breaks "Upload zipped QDB to SD" with **"Zip Failed."**.
 
 The Qbus installer is **not** bundled: Flatpak downloads it from qbus.be at install time and
@@ -140,6 +141,15 @@ wine 'C:\windows\syswow64\regsvr32.exe' 'C:\windows\syswow64\qbuszipshim.dll'
 wine 'C:\windows\syswow64\cscript.exe' //nologo zipshim-selftest.vbs   # expect: PASS
 ```
 `regsvr32 /u` restores Wine's original `Shell.Application`.
+
+## Why classic Wine, not WoW64
+Flathub's newer Wine branches (`wow64-25.08`, `stable-26.08`) run 32-bit programs in Wine's new
+WoW64 mode, without 32-bit Linux libraries. There, clicking a switch module crashed Qbus with
+a page fault in `msjet40.dll` at an address above 2 GB. `Qbus3.exe` is not large-address-aware,
+so on Windows it never gets memory above 2 GB, and Jet 4.0 relies on that. `stable-25.08` is
+classic Wine with real 32-bit processes, like the Soda runner Bottles uses. That is why the app
+needs the `org.freedesktop.Platform.Compat.i386` runtime extension; Flatpak installs it
+automatically.
 
 ## Notes
 * Qbus3.exe and InfluxDB.exe are VB6, so no .NET or Mono is needed.

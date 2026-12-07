@@ -3,13 +3,34 @@
 # The Qbus installer is downloaded from qbus.be at install time (extra-data), not bundled.
 id: tel.schich.QbusSM3
 runtime: org.freedesktop.Platform
-runtime-version: '26.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 base: org.winehq.Wine
-base-version: stable-26.08
+# stable-25.08 is classic (non-WoW64) Wine: real 32-bit processes, like Bottles' Soda.
+# The WoW64 builds (wow64-25.08, stable-26.08) crash in msjet40.dll: Qbus3.exe is not
+# large-address-aware, but WoW64 hands it memory above 2 GB.
+base-version: stable-25.08
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.mingw-w64
 command: qbus-sm3
+
+# 32-bit runtime libraries for classic Wine (same as Flathub's org.winehq.Wine stable-25.08)
+add-extensions:
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: '25.08'
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    version: '1.4'
+    versions: 25.08;25.08-extra;1.4
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;egl/egl_external_platform.d;OpenCL/vendors;lib/dri;lib/d3d;lib/gbm;vulkan/explicit_layer.d;vulkan/implicit_layer.d;vdpau
+    download-if: active-gl-driver
+    enable-if: active-gl-driver
+    autoprune-unless: active-gl-driver
 
 finish-args:
   - --share=ipc
