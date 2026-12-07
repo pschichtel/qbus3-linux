@@ -245,4 +245,12 @@ for a in "$@"; do
 done
 
 cd "$WINEPREFIX/drive_c/Program Files (x86)/Qbus" 2>/dev/null || true
-exec wine "$QBUS_DIR\\Qbus3.exe" "${args[@]}"
+
+# tag Qbus's windows with our desktop file ID so task bars show the right icon
+# (see wm-hint.c: PID matching can't work for Wine windows inside a Flatpak)
+/app/bin/qbus-wm-hint qbus3.exe "@APP_ID@" 2>/dev/null &
+hint_pid=$!
+wine "$QBUS_DIR\\Qbus3.exe" "${args[@]}"
+rc=$?
+kill "$hint_pid" 2>/dev/null
+exit $rc

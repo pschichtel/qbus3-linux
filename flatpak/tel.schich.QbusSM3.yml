@@ -45,6 +45,15 @@ modules:
       - type: file
         path: portal-folder.c
 
+  - name: qbus-wm-hint
+    buildsystem: simple
+    build-commands:
+      - gcc -O2 -Wall -o qbus-wm-hint wm-hint.c $(pkg-config --cflags --libs x11)
+      - install -Dm755 qbus-wm-hint -t /app/bin
+    sources:
+      - type: file
+        path: wm-hint.c
+
   - name: qbus-sm3
     buildsystem: simple
     build-commands:
