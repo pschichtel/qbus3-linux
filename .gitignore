@@ -1,0 +1,6 @@
+# build outputs / binaries
+*.dll
+*.exe
+*.o
+*.obj
+*.zip

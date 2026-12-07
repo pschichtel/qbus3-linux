@@ -1,0 +1,34 @@
+# Bottles configuration for Qbus System Manager III (QbusSM3SetupV3.34.02)
+# Import: Bottles > menu > Import > "Configuration" (bottle.yml)
+# Afterwards: install Qbus, then install/register qbuszipshim.dll (see README.md)
+Name: Qbus SM3
+Notes: >-
+  Qbus System Manager III. VB6 app (Jet/DAO, MSXML, OCX controls bundled by the
+  Qbus installer). Needs qbuszipshim.dll registered for "Upload/Restore zipped
+  QDB to SD" - Wine has no zip-folder support (WineHQ bug 17368).
+Arch: win64
+Windows: win10
+Runner: ''
+Environment: Custom
+Versioning: false
+Installed_Dependencies:
+- vbrun6
+- jet40
+- msxml3
+- mfc42
+- arial32
+- times32
+- courie32
+- tahoma32
+DLL_Overrides: {}
+Environment_Variables: {}
+Parameters:
+  dxvk: false
+  dxvk_nvapi: false
+  vkd3d: false
+  latencyflex: false
+  sandbox: false
+  virtual_desktop: false
+  renderer: gl
+  sync: wine
+Language: sys
