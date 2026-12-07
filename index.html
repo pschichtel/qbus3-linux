@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Qbus System Manager III (Wine)</title>
+<style>body{font-family:sans-serif;max-width:46em;margin:2em auto;padding:0 1em;line-height:1.5}
+pre{background:#f3f3f3;padding:.8em;overflow-x:auto}</style></head><body>
+<h1>Qbus System Manager III (Wine)</h1>
+<p>Flatpak repository for Qbus System Manager III running on Wine. The Qbus installer is
+downloaded from qbus.be when the app is installed; it is not hosted here.</p>
+<h2>Install</h2>
+<pre>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists qbus-sm3 https://pschichtel.github.io/qbus3-linux/qbus-sm3.flatpakrepo
+flatpak install --user qbus-sm3 tel.schich.QbusSM3
+flatpak install --user flathub org.freedesktop.Platform.Compat.i386//25.08</pre>
+<p>The last line installs the 32-bit runtime libraries Wine needs; Flatpak doesn't install
+them automatically for apps from this repository.</p>
+<p>Or open <a href="tel.schich.QbusSM3.flatpakref">tel.schich.QbusSM3.flatpakref</a> with your software center.</p>
+<p>Source, documentation and issues: <a href="https://github.com/pschichtel/qbus3-linux">https://github.com/pschichtel/qbus3-linux</a></p>
+<p>Built 2026-12-07 21:03 UTC from commit 90cda65.
+</p>
+</body></html>
