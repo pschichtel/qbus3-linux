@@ -1,0 +1,82 @@
+# Flatpak for Qbus System Manager III on Wine (local/personal build).
+# Build + install:  flatpak-builder --user --install --force-clean build-dir tel.schich.QbusSM3.yml
+# The Qbus installer is downloaded from qbus.be at install time (extra-data), not bundled.
+id: tel.schich.QbusSM3
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.winehq.Wine
+base-version: stable-26.08
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.mingw-w64
+command: qbus-sm3
+
+finish-args:
+  - --share=ipc
+  - --share=network          # CTD is reached over the LAN; winetricks downloads on first start
+  - --socket=x11
+  - --allow=multiarch
+  # No --filesystem access at all: on first start the user grants one project folder
+  # via the FileChooser portal (see qbus-portal-folder). Shown in Wine as Q: / Documents.
+
+modules:
+  - name: qbuszipshim
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/mingw-w64/bin
+    build-commands:
+      - >-
+        i686-w64-mingw32-gcc -O2 -Wall -Wno-unused-function -shared -static-libgcc
+        -DMINIZ_NO_STDIO -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+        -o qbuszipshim.dll zipshim.c miniz.c zipshim.def
+        -lole32 -loleaut32 -luuid -lshell32 -ladvapi32 -Wl,--enable-stdcall-fixup -s
+      - install -Dm644 qbuszipshim.dll -t /app/share/qbus-sm3
+      - install -Dm644 miniz-LICENSE -t /app/share/licenses/qbus-sm3
+    sources:
+      - type: dir
+        path: ../src
+
+  - name: qbus-portal-folder
+    buildsystem: simple
+    build-commands:
+      - gcc -O2 -Wall -o qbus-portal-folder portal-folder.c $(pkg-config --cflags --libs gio-2.0)
+      - install -Dm755 qbus-portal-folder -t /app/bin
+    sources:
+      - type: file
+        path: portal-folder.c
+
+  - name: qbus-sm3
+    buildsystem: simple
+    build-commands:
+      - sed -e "s/@QBUS_VERSION@/3.34.02/" -e "s/@APP_ID@/${FLATPAK_ID}/" qbus-sm3.sh > qbus-sm3
+      - install -Dm755 qbus-sm3 -t /app/bin
+      - install -Dm755 apply_extra -t /app/bin
+      - install -Dm644 msgbox.vbs zipshim-selftest.vbs -t /app/share/qbus-sm3
+      - install -Dm644 qbus-sm3.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 qbus-sm3.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+    sources:
+      - type: file
+        path: qbus-sm3.sh
+      - type: file
+        path: apply_extra
+      - type: file
+        path: msgbox.vbs
+      - type: file
+        path: ../zipshim-selftest.vbs
+      - type: file
+        path: qbus-sm3.desktop
+      - type: file
+        path: qbus-sm3.svg
+      # Qbus installer: fetched by Flatpak at install time, unpacked by apply_extra
+      - type: extra-data
+        filename: QbusSM3Setup.zip
+        url: https://www.qbus.be/volumes/downloads/Software/QbusSM3SetupV3.34.02.zip
+        sha256: 41ed86cb248ef880abb1102be17bff15202851b96607dae77492ba02ed8f1786
+        size: 28888967
+      # MS Jet 4.0 SP8 (same file winetricks' jet40 uses). Run directly by the
+      # launcher: winetricks' jet40 refuses 64-bit prefixes and drags in mdac27/wsh57.
+      - type: extra-data
+        filename: Jet40SP8_9xNT.exe
+        url: https://web.archive.org/web/20210225171713/http://download.microsoft.com/download/4/3/9/4393c9ac-e69e-458d-9f6d-2fe191c51469/Jet40SP8_9xNT.exe
+        sha256: b060246cd499085a31f15873689d5fa7df817e407c8261a5c71fa6b9f7042560
+        size: 3872168

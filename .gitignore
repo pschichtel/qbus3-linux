@@ -4,3 +4,9 @@
 *.o
 *.obj
 *.zip
+
+# flatpak build artefacts
+.flatpak-builder/
+build-dir/
+repo/
+*.flatpak

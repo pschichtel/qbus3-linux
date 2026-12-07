@@ -1,4 +1,75 @@
-# Qbus System Manager III in Bottles
+# Qbus System Manager III as a Wine Flatpak
+
+`flatpak/` packages Qbus System Manager III as a sandboxed app on top of Flathub's Wine
+(`org.winehq.Wine//stable-26.08`, Wine 11.0 WoW64). It includes a fix for Wine's missing
+zip-folder support, which otherwise breaks "Upload zipped QDB to SD" with **"Zip Failed."**.
+
+The Qbus installer is **not** bundled: Flatpak downloads it from qbus.be at install time and
+verifies its checksum (extra-data). The same goes for Microsoft's Jet 4.0 SP8 installer.
+
+## Sandboxing
+The app has **no filesystem permissions**. On first start your desktop's own folder chooser
+(xdg-desktop-portal) asks for **one project folder** for your QDB files. The app gets read/write
+access to that folder only, and the grant is remembered. Inside Wine the folder appears as drive
+`Q:` and as "Documents", the default location in file dialogs.
+
+* Use a dedicated folder (e.g. `~/Documents/Qbus`), not your whole home or Documents folder.
+* Without a portal that can pick folders (FileChooser v3+, e.g. GNOME or KDE) the app refuses to start.
+* Network access is allowed, for the CTD on the LAN and for winetricks downloads on first start.
+
+## First start
+1. creates its Wine prefix in `~/.var/app/tel.schich.QbusSM3/data/wine` and asks for the project folder
+2. installs `vb6run msxml3 mfc42` and the Arial, Times, Courier and Tahoma fonts with
+   winetricks (**needs internet**, takes a few minutes), then Jet 4.0 SP8 directly. Winetricks'
+   `jet40` refuses 64-bit prefixes, so it isn't used.
+3. installs Qbus silently, stopping the useless USB driver installers it bundles
+4. registers `qbuszipshim.dll` and runs the zip self-test
+
+Qbus then starts. Later starts go straight to Qbus.
+
+## Install
+You need Flathub configured:
+`flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`
+
+**Option A: build from source**
+```sh
+sudo pacman -S flatpak-builder        # or your distro's package
+cd flatpak
+flatpak-builder --user --install-deps-from=flathub --install --force-clean build-dir tel.schich.QbusSM3.yml
+```
+
+**Option B: prebuilt bundle** (`qbus-sm3.flatpak`, if you have one)
+```sh
+flatpak install --user qbus-sm3.flatpak
+```
+
+## Use
+```sh
+flatpak run tel.schich.QbusSM3                  # or "Qbus System Manager III" in your app menu
+flatpak run tel.schich.QbusSM3 --setup          # redo the first-start setup
+flatpak run tel.schich.QbusSM3 --choose-folder  # pick a different project folder
+flatpak run tel.schich.QbusSM3 --winecfg        # Wine settings for the prefix
+flatpak run tel.schich.QbusSM3 --shell          # shell inside the sandbox (debugging)
+```
+* Setup log: `~/.var/app/tel.schich.QbusSM3/data/qbus-sm3-setup.log`
+* Qbus's own installer log: `~/.var/app/tel.schich.QbusSM3/data/wine/drive_c/qbus-setup.log`
+* Revoke the folder grant in your desktop's app permission settings, or with
+  `flatpak permission-reset tel.schich.QbusSM3`.
+* Remove: `flatpak uninstall --user --delete-data tel.schich.QbusSM3`
+
+### Coming from the earlier `local.wine.QbusSM3` build
+The app ID changed, so Flatpak treats this as a new app. To keep your existing Wine prefix and
+Qbus install (and skip the setup), move the data folder over before the first start:
+```sh
+flatpak uninstall --user local.wine.QbusSM3
+mv ~/.var/app/local.wine.QbusSM3 ~/.var/app/tel.schich.QbusSM3
+```
+The portal folder grant is per app, so you'll be asked for the project folder once more.
+
+### New Qbus version
+In `flatpak/tel.schich.QbusSM3.yml`, update the extra-data `url`, `sha256` and `size`, and the
+`@QBUS_VERSION@` value in the `sed` line. Then rebuild. On the next start the app re-runs only
+the Qbus install.
 
 ## Why "Zip Failed." happens
 Qbus3.exe does **not** use its bundled zip DLL (`vbzip11.dll`) for "Upload zipped QDB to SD".
@@ -9,58 +80,34 @@ Open zip For Output: Print #f, "PK" & Chr(5) & Chr(6) & String(18, 0): Close   '
 CreateObject("Shell.Application").NameSpace(zip).CopyHere qdbFile
 ```
 
-Wine has no zip-folder support: `NameSpace("x.zip")` returns `Nothing`, and
-`Folder.CopyHere` is an unimplemented stub even for plain folders
-([WineHQ bug 17368](https://bugs.winehq.org/show_bug.cgi?id=17368)). That raises an
-error, and the app's error handler shows "Zip Failed.". "Restore Zipped QDB from SD"
-breaks for the same reason.
-
-Verified failing on Wine 11.23, 12.0-rc1 and 12.0-rc1 staging. No runner or
-winetricks verb fixes it.
+Wine has no zip-folder support: `NameSpace("x.zip")` returns `Nothing`, and `Folder.CopyHere`
+is an unimplemented stub even for plain folders
+([WineHQ bug 17368](https://bugs.winehq.org/show_bug.cgi?id=17368)). That raises an error, and
+the app's error handler shows "Zip Failed.". "Restore Zipped QDB from SD" breaks for the same
+reason. It fails on Wine 11.23, 12.0-rc1 and 12.0-rc1 staging alike.
 
 ## The fix: `qbuszipshim.dll`
 A small COM DLL (source in `src/`, uses [miniz](https://github.com/richgel999/miniz), MIT).
-It registers itself as `Shell.Application` and passes every call to Wine's real
-shell object, except:
+It registers itself as `Shell.Application` and passes every call to Wine's real shell object,
+except:
 
 * `NameSpace(<existing .zip>)` returns its own zip folder (`CopyHere`, `Items`, `ParseName`, ...)
 * `CopyHere` into normal folders works, including extracting a zip item
 
-`regsvr32 /u` restores Wine's original `Shell.Application`.
-
-## Building the DLL
-The DLL is not checked in. Build it with `mingw-w64-gcc` (i686 + x86_64 cross compilers):
+The Flatpak builds and registers it automatically. To use it in any other Wine prefix:
 
 ```sh
-./src/build.sh     # -> qbuszipshim.dll (32-bit, for Qbus) + qbuszipshim-x86_64.dll (64-bit, testing)
+./src/build.sh   # needs mingw-w64-gcc -> qbuszipshim.dll (32-bit) + qbuszipshim-x86_64.dll (64-bit, testing)
+cp qbuszipshim.dll "$WINEPREFIX/drive_c/windows/syswow64/"
+wine 'C:\windows\syswow64\regsvr32.exe' 'C:\windows\syswow64\qbuszipshim.dll'
+wine 'C:\windows\syswow64\cscript.exe' //nologo zipshim-selftest.vbs   # expect: PASS
 ```
-
-## Setup
-1. **Create the bottle:** Bottles → ☰ → *Import* → *Configuration* → pick `bottle.yml`.
-   This creates a 64-bit bottle and installs `vbrun6 jet40 msxml3 mfc42` and the
-   Arial, Times, Courier and Tahoma fonts.
-2. **Install Qbus:** *Run Executable* → `QbusSM3SetupV3.34.02.exe`. The FTDI/SiLabs USB driver
-   steps don't matter if you connect over the network.
-3. **Install the shim:** copy `qbuszipshim.dll` into the bottle's
-   `drive_c/windows/syswow64/` folder (*Browse Files* in Bottles).
-4. **Register it with the 32-bit regsvr32.** Run this in the bottle's *Command Line* tool:
-   ```
-   C:\windows\syswow64\regsvr32.exe C:\windows\syswow64\qbuszipshim.dll
-   ```
-5. **Self-test before using the CTD.** Copy `zipshim-selftest.vbs` into the bottle and run:
-   ```
-   C:\windows\syswow64\cscript.exe //nologo C:\zipshim-selftest.vbs
-   ```
-   It should print `PASS: zip + restore work`.
-
-To remove it: `C:\windows\syswow64\regsvr32.exe /u C:\windows\syswow64\qbuszipshim.dll`
+`regsvr32 /u` restores Wine's original `Shell.Application`.
 
 ## Notes
-* **Dependencies:** dropped `mono`, `dotnet40` and `dotnet48`, because none of the Qbus
-  binaries are .NET (Qbus3.exe and InfluxDB.exe are VB6). Adding them back does no harm,
-  but `mono` conflicts with real .NET.
-* **Bundled runtime:** the Qbus installer brings its own VB6 runtime, OCX controls,
-  Jet 3.5 and DAO 3.6. DAO 3.6 needs Jet 4.0, so keep `jet40`.
-* **ADO:** the app also uses `Microsoft.Jet.OLEDB.4.0` through ADO. If ADO/database errors
-  show up, `mdac28` would be the next step, but Bottles offers it only for 32-bit (win32)
-  bottles.
+* Qbus3.exe and InfluxDB.exe are VB6, so no .NET or Mono is needed.
+* The Qbus installer brings its own VB6 runtime, OCX controls, Jet 3.5 and DAO 3.6. DAO 3.6
+  needs Jet 4.0, which the Flatpak installs.
+* Qbus also uses `Microsoft.Jet.OLEDB.4.0` through ADO, served by Wine's built-in ADO. If
+  database errors show up, MDAC 2.8 would be the next thing to try. Winetricks only installs
+  it in 32-bit prefixes.

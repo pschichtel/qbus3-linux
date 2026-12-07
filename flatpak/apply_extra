@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs at install time inside /app/extra: unpack the downloaded Qbus installer.
+set -e
+7z e -y QbusSM3Setup.zip 'QbusSM3SetupV*.exe' >/dev/null
+mv QbusSM3SetupV*.exe QbusSM3Setup.exe
+rm -f QbusSM3Setup.zip

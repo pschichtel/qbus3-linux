@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Qbus System Manager III
+GenericName=Home automation configuration
+Comment=Qbus System Manager III running on Wine
+Exec=qbus-sm3 %f
+Icon=tel.schich.QbusSM3
+Terminal=false
+Categories=Utility;Settings;
+StartupWMClass=qbus3.exe

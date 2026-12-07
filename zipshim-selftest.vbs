@@ -1,4 +1,4 @@
-' Self-test for qbuszipshim. Run inside the bottle with the 32-bit script host:
+' Self-test for qbuszipshim. Run inside the Wine prefix with the 32-bit script host:
 '   C:\windows\syswow64\cscript.exe //nologo C:\path\to\zipshim-selftest.vbs
 ' Mirrors exactly what Qbus3.exe does for "Upload zipped QDB to SD" and
 ' "Restore Zipped QDB from SD".
