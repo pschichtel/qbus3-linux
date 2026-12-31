@@ -1,18 +1,23 @@
 #!/bin/bash
 # Launcher for Qbus System Manager III inside the Flatpak.
 # Every start: make sure a project folder has been granted via the desktop portal
-# (the sandbox has no static filesystem access). First start (or new Qbus
-# version): install runtime dependencies, install Qbus silently, register
-# qbuszipshim.dll.
+# (the sandbox has no static filesystem access). First start: ask for the Qbus
+# installer the user downloaded, install runtime dependencies, install Qbus
+# silently, register qbuszipshim.dll. --install-qbus installs another version.
 set -u
 
-# written by apply_extra at install time, from the installer's file name
-QBUS_VERSION=$(cat /app/extra/qbus-version 2>/dev/null || echo unknown)
 SHARE=/app/share/qbus-sm3
-SETUP_EXE=/app/extra/QbusSM3Setup.exe
+# The user's copy of the Qbus installer, kept so that setup can be repeated
+INSTALLER_DIR="$XDG_DATA_HOME/qbus-installer"
+SETUP_EXE="$INSTALLER_DIR/QbusSM3Setup.exe"
+DOWNLOAD_PAGE=https://www.qbus.be/en/knowledge-center/system-manager-iii
+# checksums of known installers (the exe inside the zip): "<version> <sha256>"
+KNOWN_INSTALLERS="3.34.02 8905411d13beaf0aebbe9a7347bd75baa7b0e2f74a29fce937de55c59c62322a"
 JET_EXE=/app/extra/Jet40SP8_9xNT.exe
 # jet40 is NOT installed via winetricks (it refuses 64-bit prefixes); see install_deps
-WINETRICKS_VERBS="vb6run msxml3 mfc42 arial times courier tahoma"
+# Do not add msxml3: Microsoft's version can't send HTTP requests on Wine's winhttp
+# (see restore_builtin_msxml3), Wine's own can.
+WINETRICKS_VERBS="vb6run mfc42 arial times courier tahoma"
 QBUS_DIR='C:\Program Files (x86)\Qbus'
 
 export WINEPREFIX="${WINEPREFIX:-$XDG_DATA_HOME/wine}"
@@ -89,7 +94,6 @@ setup_watchdog() {
 verb_label() {
     case $1 in
         vb6run) echo "Visual Basic 6 runtime" ;;
-        msxml3) echo "MSXML 3" ;;
         mfc42) echo "MFC 4.2 runtime" ;;
         arial|times|courier|tahoma) echo "font: ${1^}" ;;
         *) echo "$1" ;;
@@ -122,10 +126,81 @@ install_deps() {
     touch "$DEPS_MARK"
 }
 
+# Check a downloaded Qbus installer (zip or exe) and keep a copy in INSTALLER_DIR.
+# On failure IMPORT_ERROR says why, and a previously kept installer is left alone.
+import_installer() { # import_installer <file>
+    local src=$1 tmp exe name version sum known
+    IMPORT_ERROR=""
+    mkdir -p "$XDG_DATA_HOME"
+    tmp=$(mktemp -d "$XDG_DATA_HOME/qbus-installer.XXXXXX") \
+        || { IMPORT_ERROR="There is no space or permission to copy the installer."; return 1; }
+    case ${src,,} in
+        *.zip) # a damaged zip can still yield a partial exe: discard it
+            7z e -y -r -o"$tmp" "$src" 'QbusSM3Setup*.exe' >>"$LOG" 2>&1 || rm -f "$tmp"/* ;;
+        *) cp "$src" "$tmp/" 2>>"$LOG" ;;
+    esac
+    exe=$(find "$tmp" -maxdepth 1 -type f -iname '*.exe' | head -n 1)
+    # a Windows program whose version info names the product (UTF-16)
+    if [ -z "$exe" ] || [ "$(head -c 2 "$exe" | tr -d '\0')" != MZ ] \
+        || ! LC_ALL=C grep -qaP 'Q\x00b\x00u\x00s\x00 \x00S\x00y\x00s\x00t\x00e\x00m\x00 \x00M\x00a\x00n\x00a\x00g\x00e\x00r\x00' "$exe"
+    then
+        rm -rf "$tmp"
+        IMPORT_ERROR="This is not a Qbus System Manager III installer, or the download is incomplete."
+        return 1
+    fi
+    name=$(basename "$exe")
+    version=$(sed -nE 's/^QbusSM3SetupV([0-9.]*[0-9]).*$/\1/Ip' <<<"$name")
+    version=${version:-unknown}
+    sum=$(sha256sum "$exe" | cut -d' ' -f1)
+    log "installer $name: version $version, sha256 $sum"
+    known=$(awk -v v="$version" '$1 == v { print $2 }' <<<"$KNOWN_INSTALLERS")
+    if [ -n "$known" ] && [ "$known" != "$sum" ]; then
+        rm -rf "$tmp"
+        IMPORT_ERROR="The file does not match the known Qbus $version installer. It may be damaged; please download it again."
+        return 1
+    fi
+    [ "$exe" = "$tmp/QbusSM3Setup.exe" ] || mv "$exe" "$tmp/QbusSM3Setup.exe"
+    printf '%s\n' "$version" >"$tmp/version"
+    rm -rf "$INSTALLER_DIR"
+    mv "$tmp" "$INSTALLER_DIR"
+}
+
+# Ask for the installer the user downloaded with a browser. Returns 1 if cancelled.
+choose_installer() {
+    local answer path rc
+    while :; do
+        answer=$(zenity --question --title="$TITLE" --no-markup --width=480 \
+            --ok-label="Choose file..." --cancel-label="Cancel" --extra-button="Open download page" \
+            --text="Qbus System Manager III has to be downloaded from the Qbus website with your browser:
+
+$DOWNLOAD_PAGE
+
+Then choose the downloaded file (QbusSM3SetupV....zip) here." 2>/dev/null)
+        rc=$?
+        if [ "$answer" = "Open download page" ]; then
+            xdg-open "$DOWNLOAD_PAGE" >>"$LOG" 2>&1 &
+            continue
+        fi
+        [ $rc -eq 1 ] && return 1   # anything above 1: no dialog, go straight to the file chooser
+        path=$(/app/bin/qbus-portal-folder --file "Choose the downloaded Qbus installer" 2>>"$LOG")
+        rc=$?
+        case $rc in
+            0) import_installer "$path" && return 0
+               msg error "$IMPORT_ERROR
+
+File: $(basename "$path")" ;;
+            1) return 1 ;;
+            *) fail "no desktop portal for choosing files was found" ;;
+        esac
+    done
+}
+
 install_qbus() {
-    [ -f "$SETUP_EXE" ] || fail "Qbus installer missing in /app/extra (reinstall the Flatpak)"
-    progress 70 "Installing Qbus System Manager III $QBUS_VERSION..."
-    log "installing Qbus $QBUS_VERSION"
+    local version
+    [ -f "$SETUP_EXE" ] || fail "Qbus installer missing in $INSTALLER_DIR"
+    version=$(cat "$INSTALLER_DIR/version" 2>/dev/null || echo unknown)
+    progress 70 "Installing Qbus System Manager III $version..."
+    log "installing Qbus $version"
     wine "$SETUP_EXE" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
         /LOG='C:\qbus-setup.log' >>"$LOG" 2>&1 &
     local pid=$!
@@ -152,7 +227,27 @@ install_qbus() {
 Uploading/restoring zipped QDBs to the SD card may not work.
 Details: $LOG"
     fi
-    echo "$QBUS_VERSION" >"$QBUS_MARK"
+    echo "$version" >"$QBUS_MARK"
+}
+
+# Earlier versions installed Microsoft's msxml3 with winetricks. Its ServerXMLHTTP
+# needs IConnectionPointContainer from winhttp, which Wine lacks, so every request
+# failed and Qbus could not download its icons ("Icons not found"). Put Wine's own
+# msxml3 back. The override is removed last: it marks prefixes still to be migrated.
+restore_builtin_msxml3() {
+    grep -qi '^"\*msxml3"="native' "$WINEPREFIX/user.reg" 2>/dev/null || return 0
+    log "restoring Wine's builtin msxml3"
+    if install -m644 /app/lib/wine/i386-windows/msxml3.dll \
+            "$WINEPREFIX/drive_c/windows/syswow64/msxml3.dll" 2>>"$LOG" \
+        && WINEDLLOVERRIDES="$WINEDLLOVERRIDES;*msxml3=b" \
+            wine 'C:\windows\syswow64\regsvr32.exe' /s msxml3.dll >>"$LOG" 2>&1 \
+        && wine reg delete 'HKCU\Software\Wine\DllOverrides' /v '*msxml3' /f >>"$LOG" 2>&1
+    then
+        wineserver -w   # flush the registry to user.reg
+        log "msxml3 restored"
+    else
+        log "restoring msxml3 FAILED, will retry on next start"
+    fi
 }
 
 # Ask the user for the project folder via the FileChooser portal. The portal
@@ -217,8 +312,10 @@ link_project_folder() {
     [ -L "$docs" ] && [ "$(readlink "$docs")" = "$qhome" ] || ln -sfn "$qhome" "$docs"
 }
 
+NEW_QBUS=""
 case "${1:-}" in
     --setup) rm -f "$DEPS_MARK" "$QBUS_MARK"; shift ;;
+    --install-qbus) NEW_QBUS=1; shift ;;
     --choose-folder) rm -f "$FOLDER_CONF"; shift ;;
     --winecfg) exec winecfg ;;
     --shell) exec bash ;;
@@ -243,15 +340,29 @@ fi
 ensure_prefix
 ensure_folder
 
-if [ ! -f "$DEPS_MARK" ] || [ "$(cat "$QBUS_MARK" 2>/dev/null)" != "$QBUS_VERSION" ]; then
+# Get the installer first, so that the rest of the setup runs unattended
+if [ -n "$NEW_QBUS" ]; then
+    # cancelled: keep using the installed version, if there is one
+    choose_installer && rm -f "$QBUS_MARK"
+fi
+if [ ! -f "$QBUS_MARK" ] && [ ! -f "$SETUP_EXE" ]; then
+    if ! choose_installer; then
+        msg warning "Qbus is not installed yet.
+Start the app again when you have downloaded the installer."
+        exit 1
+    fi
+fi
+
+if [ ! -f "$DEPS_MARK" ] || [ ! -f "$QBUS_MARK" ]; then
     progress_start
     [ -f "$DEPS_MARK" ] || install_deps
-    install_qbus
+    [ -f "$QBUS_MARK" ] || install_qbus
     progress 100 "Starting Qbus..."
     progress_end
     log "setup complete"
 fi
 
+restore_builtin_msxml3
 link_project_folder
 
 # open .qdb files passed on the command line

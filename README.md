@@ -5,8 +5,11 @@
 [Why classic Wine](#why-classic-wine-not-wow64)). It includes a fix for Wine's missing
 zip-folder support, which otherwise breaks "Upload zipped QDB to SD" with **"Zip Failed."**.
 
-The Qbus installer is **not** bundled: Flatpak downloads it from qbus.be at install time and
-verifies its checksum (extra-data). The same goes for Microsoft's Jet 4.0 SP8 installer.
+The Qbus installer is **not** bundled: you download it from the
+[System Manager III page](https://www.qbus.be/en/knowledge-center/system-manager-iii) with your
+browser and choose the file on first start. Flatpak can't fetch it, because qbus.be is behind a
+Cloudflare browser check. Microsoft's Jet 4.0 SP8 installer is downloaded by Flatpak at install
+time and verified by checksum (extra-data).
 
 ## Sandboxing
 The app has **no filesystem permissions**. On first start your desktop's own folder chooser
@@ -20,11 +23,12 @@ access to that folder only, and the grant is remembered. Inside Wine the folder 
 
 ## First start
 1. creates its Wine prefix in `~/.var/app/tel.schich.QbusSM3/data/wine` and asks for the project folder
-2. installs `vb6run msxml3 mfc42` and the Arial, Times, Courier and Tahoma fonts with
+2. asks for the Qbus installer you downloaded (zip or exe), checks it and keeps a copy
+3. installs `vb6run mfc42` and the Arial, Times, Courier and Tahoma fonts with
    winetricks (**needs internet**, takes a few minutes), then Jet 4.0 SP8 directly. Winetricks'
    `jet40` refuses 64-bit prefixes, so it isn't used.
-3. installs Qbus silently, stopping the useless USB driver installers it bundles
-4. registers `qbuszipshim.dll` and runs the zip self-test
+4. installs Qbus silently, stopping the useless USB driver installers it bundles
+5. registers `qbuszipshim.dll` and runs the zip self-test
 
 A progress window shows each step; messages and errors use native dialogs. Qbus then starts.
 Later starts go straight to Qbus.
@@ -64,6 +68,7 @@ Without it, the app shows this command and exits.
 ```sh
 flatpak run tel.schich.QbusSM3                  # or "Qbus System Manager III" in your app menu
 flatpak run tel.schich.QbusSM3 --setup          # redo the first-start setup
+flatpak run tel.schich.QbusSM3 --install-qbus   # install another Qbus version
 flatpak run tel.schich.QbusSM3 --choose-folder  # pick a different project folder
 flatpak run tel.schich.QbusSM3 --winecfg        # Wine settings for the prefix
 flatpak run tel.schich.QbusSM3 --shell          # shell inside the sandbox (debugging)
@@ -84,15 +89,16 @@ mv ~/.var/app/local.wine.QbusSM3 ~/.var/app/tel.schich.QbusSM3
 The portal folder grant is per app, so you'll be asked for the project folder once more.
 
 ### New Qbus version
-`.github/workflows/update.yml` checks the
-[System Manager III page](https://www.qbus.be/en/knowledge-center/system-manager-iii) daily with
-[flatpak-external-data-checker](https://github.com/flathub-infra/flatpak-external-data-checker).
-When it links a newer `QbusSM3SetupV*.zip`, the workflow opens a PR that updates the extra-data
-`url`, `sha256` and `size` in `flatpak/tel.schich.QbusSM3.yml`. Merge it and the normal build
-publishes the update. To do it by hand, change those three fields yourself.
+Download the new zip with your browser, then run:
+```sh
+flatpak run tel.schich.QbusSM3 --install-qbus
+```
+This re-runs only the Qbus install. Cancelling keeps the installed version. There is no automatic
+check for new Qbus versions, because qbus.be blocks automated access.
 
-There is no version number to bump: `apply_extra` reads it from the installer's file name at
-install time. When it changes, the next start re-runs only the Qbus install.
+The launcher compares installers it knows with a checksum (`KNOWN_INSTALLERS` in
+`flatpak/qbus-sm3.sh`). Unknown versions are accepted if they look like a Qbus installer; add new
+ones to the list after testing them.
 
 ## Publishing (GitHub Actions → Pages)
 `.github/workflows/flatpak.yml` builds the Flatpak on every push to `main`, weekly (to pick up
@@ -105,8 +111,8 @@ It publishes a Flatpak repository to the `gh-pages` branch:
 * `index.html`: install instructions
 
 Each run replaces `gh-pages` with a single commit, so git history doesn't grow by ~130 MB per
-build. The Qbus and Jet installers are **not** published: they are extra-data, downloaded from
-their original sites when someone installs the app. Every run also uploads a `qbus-sm3.flatpak`
+build. The Qbus and Jet installers are **not** published: users supply the Qbus installer, and
+Jet is extra-data, downloaded when someone installs the app. Every run also uploads a `qbus-sm3.flatpak`
 bundle as a workflow artifact.
 
 One-time setup:
@@ -117,10 +123,7 @@ One-time setup:
    gpg --armor --export-secret-keys "Qbus SM3 Flatpak repo" | gh secret set FLATPAK_GPG_PRIVATE_KEY
    ```
    Keep a backup of the key. If it changes, users have to re-add the remote.
-2. **Update PRs:** in *Settings → Actions → General → Workflow permissions*, enable *Allow
-   GitHub Actions to create and approve pull requests*. The PRs are opened with the built-in
-   token, so GitHub doesn't run workflows on them; merging to `main` runs the build as usual.
-3. **Pages:** after the first successful run, open *Settings → Pages* and choose *Deploy from a
+2. **Pages:** after the first successful run, open *Settings → Pages* and choose *Deploy from a
    branch*, `gh-pages`, folder `/ (root)`.
 
 The site then lives at `https://pschichtel.github.io/qbus3-linux/`.
@@ -168,6 +171,9 @@ needs the `org.freedesktop.Platform.Compat.i386` runtime extension; Flatpak inst
 automatically.
 
 ## Notes
+* Don't install Microsoft's `msxml3` (e.g. with winetricks): its `ServerXMLHTTP` fails on Wine's
+  `winhttp`, so Qbus can't download its icons and shows "Icons not found". Prefixes from earlier
+  versions of this Flatpak are switched back to Wine's own `msxml3` on the next start.
 * Qbus3.exe and InfluxDB.exe are VB6, so no .NET or Mono is needed.
 * The Qbus installer brings its own VB6 runtime, OCX controls, Jet 3.5 and DAO 3.6. DAO 3.6
   needs Jet 4.0, which the Flatpak installs.

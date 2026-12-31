@@ -71,7 +71,9 @@ cat >"$site/index.html" <<EOT
 pre{background:#f3f3f3;padding:.8em;overflow-x:auto}</style></head><body>
 <h1>$title</h1>
 <p>Flatpak repository for Qbus System Manager III running on Wine. The Qbus installer is
-downloaded from qbus.be when the app is installed; it is not hosted here.</p>
+not included: download it from the
+<a href="https://www.qbus.be/en/knowledge-center/system-manager-iii">Qbus website</a> with your
+browser and choose the file when the app starts for the first time.</p>
 <h2>Install</h2>
 <pre>flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 $add_cmd
