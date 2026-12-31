@@ -2,6 +2,14 @@
 '   C:\windows\syswow64\cscript.exe //nologo C:\path\to\zipshim-selftest.vbs
 ' Mirrors exactly what Qbus3.exe does for "Upload zipped QDB to SD" and
 ' "Restore Zipped QDB from SD".
+' Also checks the MSXML2.ServerXMLHTTP wrapper (no network needed).
+On Error Resume Next
+WScript.CreateObject("MSXML2.ServerXMLHTTP").setOption 2, 13056
+If Err.Number <> 0 Then
+  WScript.Echo "FAIL: ServerXMLHTTP.setOption raised error " & Err.Number & " (" & Err.Description & ")"
+  WScript.Quit 1
+End If
+On Error GoTo 0
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("Shell.Application")
 base = fso.BuildPath(fso.GetSpecialFolder(2), "qbuszipshim-test")

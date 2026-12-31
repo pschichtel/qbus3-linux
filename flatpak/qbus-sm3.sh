@@ -126,6 +126,15 @@ install_deps() {
     touch "$DEPS_MARK"
 }
 
+# Copy and register our COM shim (zip folders, ServerXMLHTTP). Done on every start:
+# it updates existing prefixes, and Wine's own prefix updates or re-registering
+# msxml3 point the ProgIDs back at Wine's classes.
+install_shim() {
+    log "registering qbuszipshim.dll"
+    install -m644 "$SHARE/qbuszipshim.dll" "$WINEPREFIX/drive_c/windows/syswow64/qbuszipshim.dll" 2>>"$LOG" \
+        && wine 'C:\windows\syswow64\regsvr32.exe' /s 'C:\windows\syswow64\qbuszipshim.dll' >>"$LOG" 2>&1
+}
+
 # Check a downloaded Qbus installer (zip or exe) and keep a copy in INSTALLER_DIR.
 # On failure IMPORT_ERROR says why, and a previously kept installer is left alone.
 import_installer() { # import_installer <file>
@@ -212,12 +221,8 @@ install_qbus() {
     wineserver -w
     [ $rc -eq 0 ] || fail "Qbus installer exited with code $rc"
 
-    progress 92 "Installing the zip fix for SD card uploads..."
-    log "registering qbuszipshim.dll"
-    install -m644 "$SHARE/qbuszipshim.dll" "$WINEPREFIX/drive_c/windows/syswow64/qbuszipshim.dll" \
-        || fail "could not copy qbuszipshim.dll"
-    wine 'C:\windows\syswow64\regsvr32.exe' /s 'C:\windows\syswow64\qbuszipshim.dll' >>"$LOG" 2>&1 \
-        || fail "could not register qbuszipshim.dll"
+    progress 92 "Installing the fixes for SD card uploads and online features..."
+    install_shim || fail "could not install qbuszipshim.dll"
     if wine 'C:\windows\syswow64\cscript.exe' //nologo 'Z:\app\share\qbus-sm3\zipshim-selftest.vbs' >>"$LOG" 2>&1; then
         log "zip shim self-test: PASS"
     else
@@ -363,6 +368,7 @@ if [ ! -f "$DEPS_MARK" ] || [ ! -f "$QBUS_MARK" ]; then
 fi
 
 restore_builtin_msxml3
+install_shim || log "registering qbuszipshim.dll FAILED"
 link_project_folder
 
 # open .qdb files passed on the command line

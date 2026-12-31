@@ -21,6 +21,11 @@
  *   ZipFolder.Items / FolderItems / FolderItem (Name, Path, Size, IsFolder, ...)
  *   Folder.CopyHere(path | FolderItem | zip item) -> copy / extract into the folder
  *
+ * It also registers as "MSXML2.ServerXMLHTTP", which Qbus uses for its online
+ * features.  Wine's implementation can send requests, but setOption is an E_NOTIMPL
+ * stub (VB error 445), and Microsoft's msxml3 doesn't work on Wine's winhttp at all.
+ * The wrapper forwards everything to Wine's object and lets setOption succeed.
+ *
  * Zip handling uses miniz (MIT licence).  All file I/O uses wide-char Win32 APIs.
  */
 #define COBJMACROS
@@ -41,6 +46,14 @@ static const WCHAR CLSID_ZipShim_str[] = L"{5A1C0E2B-7D3F-4C1A-9B8E-51B0C2A73170
 static const CLSID CLSID_RealShell =
     { 0x13709620, 0xc279, 0x11ce, { 0xa4, 0x9e, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00 } };
 static const WCHAR CLSID_RealShell_str[] = L"{13709620-C279-11CE-A49E-444553540000}";
+/* {5A1C0E2D-7D3F-4C1A-9B8E-51B0C2A73170} - our ServerXMLHTTP wrapper */
+static const CLSID CLSID_HttpShim =
+    { 0x5a1c0e2d, 0x7d3f, 0x4c1a, { 0x9b, 0x8e, 0x51, 0xb0, 0xc2, 0xa7, 0x31, 0x70 } };
+static const WCHAR CLSID_HttpShim_str[] = L"{5A1C0E2D-7D3F-4C1A-9B8E-51B0C2A73170}";
+/* Wine/Windows real MSXML2.ServerXMLHTTP: {AFBA6B42-5692-48EA-8141-DC517DCF0EF1} */
+static const CLSID CLSID_RealHttp =
+    { 0xafba6b42, 0x5692, 0x48ea, { 0x81, 0x41, 0xdc, 0x51, 0x7d, 0xcf, 0x0e, 0xf1 } };
+static const WCHAR CLSID_RealHttp_str[] = L"{AFBA6B42-5692-48EA-8141-DC517DCF0EF1}";
 /* private IID used to recognise our own zip FolderItem objects */
 static const IID IID_ZipShimItem =
     { 0x5a1c0e2c, 0x7d3f, 0x4c1a, { 0x9b, 0x8e, 0x51, 0xb0, 0xc2, 0xa7, 0x31, 0x71 } };
@@ -1477,8 +1490,34 @@ static const member_t shell_members[] =
 };
 
 /* ------------------------------------------------------------------------- */
+/* MSXML2.ServerXMLHTTP proxy                                                */
+/* ------------------------------------------------------------------------- */
+
+/* The options only relax certificate checks, pick a client certificate or change URL
+ * escaping. Ignoring them is safe: certificates are then simply always checked. */
+static HRESULT http_setOption(dispobj *This, DISPPARAMS *dp, VARIANT *res)
+{
+    return arg(dp, 1) ? S_OK : DISP_E_BADPARAMCOUNT;
+}
+
+static const member_t http_members[] =
+{
+    { L"setOption", DISPID_SHIM_BASE + 1, http_setOption },
+    { NULL }
+};
+
+/* ------------------------------------------------------------------------- */
 /* class factory + DLL entry points                                          */
 /* ------------------------------------------------------------------------- */
+
+typedef struct
+{
+    IClassFactory IClassFactory_iface;
+    const CLSID *clsid, *real;
+    const WCHAR *clsid_str, *real_str, *desc;
+    const WCHAR *progids[2];
+    const member_t *members;
+} shimclass_t;
 
 static HRESULT WINAPI cf_QueryInterface(IClassFactory *iface, REFIID riid, void **ppv)
 {
@@ -1496,14 +1535,15 @@ static ULONG WINAPI cf_Release(IClassFactory *iface) { return 1; }
 
 static HRESULT WINAPI cf_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
 {
+    const shimclass_t *cls = CONTAINING_RECORD(iface, shimclass_t, IClassFactory_iface);
     IDispatch *real = NULL;
     dispobj *o;
     HRESULT hr;
     *ppv = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
-    hr = CoCreateInstance(&CLSID_RealShell, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&real);
+    hr = CoCreateInstance(cls->real, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&real);
     if (FAILED(hr)) return hr;
-    o = dispobj_new(shell_members, real);
+    o = dispobj_new(cls->members, real);
     IDispatch_Release(real);
     if (!o) return E_OUTOFMEMORY;
     hr = IDispatch_QueryInterface(&o->IDispatch_iface, riid, ppv);
@@ -1522,7 +1562,15 @@ static IClassFactoryVtbl cf_vtbl =
 {
     cf_QueryInterface, cf_AddRef, cf_Release, cf_CreateInstance, cf_LockServer
 };
-static IClassFactory g_factory = { &cf_vtbl };
+static shimclass_t g_classes[] =
+{
+    { { &cf_vtbl }, &CLSID_ZipShim, &CLSID_RealShell, CLSID_ZipShim_str, CLSID_RealShell_str,
+      L"Shell.Application zip-folder shim (qbuszipshim)",
+      { L"Shell.Application", L"Shell.Application.1" }, shell_members },
+    { { &cf_vtbl }, &CLSID_HttpShim, &CLSID_RealHttp, CLSID_HttpShim_str, CLSID_RealHttp_str,
+      L"MSXML2.ServerXMLHTTP setOption shim (qbuszipshim)",
+      { L"MSXML2.ServerXMLHTTP", L"MSXML2.ServerXMLHTTP.3.0" }, http_members },
+};
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {
@@ -1536,7 +1584,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **ppv)
 {
-    if (IsEqualCLSID(clsid, &CLSID_ZipShim)) return IClassFactory_QueryInterface(&g_factory, riid, ppv);
+    size_t c;
+    for (c = 0; c < ARRAYSIZE(g_classes); c++)
+        if (IsEqualCLSID(clsid, g_classes[c].clsid))
+            return IClassFactory_QueryInterface(&g_classes[c].IClassFactory_iface, riid, ppv);
     *ppv = NULL;
     return CLASS_E_CLASSNOTAVAILABLE;
 }
@@ -1556,23 +1607,25 @@ static LONG set_str(HKEY root, const WCHAR *sub, const WCHAR *name, const WCHAR 
     return r;
 }
 
-static const WCHAR *progids[] = { L"Shell.Application", L"Shell.Application.1" };
-
 HRESULT WINAPI DllRegisterServer(void)
 {
     WCHAR path[MAX_PATH], key[128];
     LONG r;
-    size_t i;
+    size_t c, i;
     GetModuleFileNameW(g_hinst, path, MAX_PATH);
-    swprintf(key, 128, L"CLSID\\%ls", CLSID_ZipShim_str);
-    if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, L"Shell.Application zip-folder shim (qbuszipshim)"))) return HRESULT_FROM_WIN32(r);
-    swprintf(key, 128, L"CLSID\\%ls\\InprocServer32", CLSID_ZipShim_str);
-    if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, path))) return HRESULT_FROM_WIN32(r);
-    if ((r = set_str(HKEY_CLASSES_ROOT, key, L"ThreadingModel", L"Apartment"))) return HRESULT_FROM_WIN32(r);
-    for (i = 0; i < ARRAYSIZE(progids); i++)
+    for (c = 0; c < ARRAYSIZE(g_classes); c++)
     {
-        swprintf(key, 128, L"%ls\\CLSID", progids[i]);
-        if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, CLSID_ZipShim_str))) return HRESULT_FROM_WIN32(r);
+        const shimclass_t *cls = &g_classes[c];
+        swprintf(key, 128, L"CLSID\\%ls", cls->clsid_str);
+        if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, cls->desc))) return HRESULT_FROM_WIN32(r);
+        swprintf(key, 128, L"CLSID\\%ls\\InprocServer32", cls->clsid_str);
+        if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, path))) return HRESULT_FROM_WIN32(r);
+        if ((r = set_str(HKEY_CLASSES_ROOT, key, L"ThreadingModel", L"Apartment"))) return HRESULT_FROM_WIN32(r);
+        for (i = 0; i < ARRAYSIZE(cls->progids); i++)
+        {
+            swprintf(key, 128, L"%ls\\CLSID", cls->progids[i]);
+            if ((r = set_str(HKEY_CLASSES_ROOT, key, NULL, cls->clsid_str))) return HRESULT_FROM_WIN32(r);
+        }
     }
     return S_OK;
 }
@@ -1580,13 +1633,17 @@ HRESULT WINAPI DllRegisterServer(void)
 HRESULT WINAPI DllUnregisterServer(void)
 {
     WCHAR key[128];
-    size_t i;
-    for (i = 0; i < ARRAYSIZE(progids); i++)
+    size_t c, i;
+    for (c = 0; c < ARRAYSIZE(g_classes); c++)
     {
-        swprintf(key, 128, L"%ls\\CLSID", progids[i]);
-        set_str(HKEY_CLASSES_ROOT, key, NULL, CLSID_RealShell_str);
+        const shimclass_t *cls = &g_classes[c];
+        for (i = 0; i < ARRAYSIZE(cls->progids); i++)
+        {
+            swprintf(key, 128, L"%ls\\CLSID", cls->progids[i]);
+            set_str(HKEY_CLASSES_ROOT, key, NULL, cls->real_str);
+        }
+        swprintf(key, 128, L"CLSID\\%ls", cls->clsid_str);
+        RegDeleteTreeW(HKEY_CLASSES_ROOT, key);
     }
-    swprintf(key, 128, L"CLSID\\%ls", CLSID_ZipShim_str);
-    RegDeleteTreeW(HKEY_CLASSES_ROOT, key);
     return S_OK;
 }

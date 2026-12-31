@@ -151,7 +151,9 @@ except:
 * `NameSpace(<existing .zip>)` returns its own zip folder (`CopyHere`, `Items`, `ParseName`, ...)
 * `CopyHere` into normal folders works, including extracting a zip item
 
-The Flatpak builds and registers it automatically. To use it in any other Wine prefix:
+It also wraps `MSXML2.ServerXMLHTTP` for Qbus's online features (see [Notes](#notes)).
+
+The Flatpak builds it and registers it on every start. To use it in any other Wine prefix:
 
 ```sh
 ./src/build.sh   # needs mingw-w64-gcc -> qbuszipshim.dll (32-bit) + qbuszipshim-x86_64.dll (64-bit, testing)
@@ -159,7 +161,7 @@ cp qbuszipshim.dll "$WINEPREFIX/drive_c/windows/syswow64/"
 wine 'C:\windows\syswow64\regsvr32.exe' 'C:\windows\syswow64\qbuszipshim.dll'
 wine 'C:\windows\syswow64\cscript.exe' //nologo zipshim-selftest.vbs   # expect: PASS
 ```
-`regsvr32 /u` restores Wine's original `Shell.Application`.
+`regsvr32 /u` restores Wine's original classes.
 
 ## Why classic Wine, not WoW64
 Flathub's newer Wine branches (`wow64-25.08`, `stable-26.08`) run 32-bit programs in Wine's new
@@ -174,6 +176,8 @@ automatically.
 * Don't install Microsoft's `msxml3` (e.g. with winetricks): its `ServerXMLHTTP` fails on Wine's
   `winhttp`, so Qbus can't download its icons and shows "Icons not found". Prefixes from earlier
   versions of this Flatpak are switched back to Wine's own `msxml3` on the next start.
+  Wine's version lacks `setOption`, which Qbus calls too (error 445 while "Online search new
+  icons..."), so `qbuszipshim.dll` also wraps `MSXML2.ServerXMLHTTP` and accepts that call.
 * Qbus3.exe and InfluxDB.exe are VB6, so no .NET or Mono is needed.
 * The Qbus installer brings its own VB6 runtime, OCX controls, Jet 3.5 and DAO 3.6. DAO 3.6
   needs Jet 4.0, which the Flatpak installs.
